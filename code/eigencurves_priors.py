@@ -21,6 +21,7 @@ from scipy.optimize import leastsq
 # import multiprocessing as mp
 import pdb
 import eigenmaps
+import dynesty
 
 def mpmodel(p,x,y,z,elc,escore,nparams,degree,ecoeff,wavelength,extent,nonegs):
 	#Create model lightcurve and calculate residuals
@@ -42,12 +43,33 @@ def lnlike(theta,x,y,yerr,elc,escore,nparams,degree,ecoeff,wavelength,extent,non
 		isnegative,minval = check_negative(degree,theta,ecoeff,wavelength,extent)
 		if isnegative:
 			model = np.ones(np.shape(y))#*minval
-	resid=y-model
-	chi2=np.sum((resid/yerr)**2)
-	dof=np.shape(y)[0]-1.
-	chi2red=chi2/dof
-	ln_likelihood=-0.5*(np.sum((resid/yerr)**2 + np.log(2.0*np.pi*(yerr)**2)))
+			ln_likelihood = -np.inf
+		else:
+			resid=y-model
+			chi2=np.sum((resid/yerr)**2)
+			dof=np.shape(y)[0]-1.
+			chi2red=chi2/dof
+			ln_likelihood=-0.5*(np.sum((resid/yerr)**2 + np.log(2.0*np.pi*(yerr)**2)))
+	else:
+		resid=y-model
+		chi2=np.sum((resid/yerr)**2)
+		dof=np.shape(y)[0]-1.
+		chi2red=chi2/dof
+		ln_likelihood=-0.5*(np.sum((resid/yerr)**2 + np.log(2.0*np.pi*(yerr)**2)))
 	return ln_likelihood
+
+def ptform(u):
+	x=np.array(u)
+
+	#uniform prior c0 from 0-1 --> no change needed on term 0
+
+	#uniform prior on fstar from 0.5-1.5
+	x[1]+=0.5
+
+	#uniform prior on all other terms from -1 to +1
+	x[2:]=2.*x[2:]-1.
+
+	return x
 
 def lnprior(theta,params0):
 	lnpriorprob=0.
@@ -93,7 +115,7 @@ def check_negative(degree,fitparams,ecoeff,wavelength,extent):
 	sphericalcoeffs=np.zeros(int((degree)**2.))
 	for j in range(0,len(fcoeffs)):
 		for i in range(1,int((degree)**2.)):
-			sphericalcoeffs[i] += fcoeffs.T[j,2*i-1]-fcoeffs.T[j,2*(i-1)]
+			sphericalcoeffs[i] += np.real(fcoeffs.T[j,2*i-1]-fcoeffs.T[j,2*(i-1)])
 	sphericalcoeffs[0] = fitparams[0]
 	
 	#Create 2D map
@@ -109,6 +131,12 @@ def check_negative(degree,fitparams,ecoeff,wavelength,extent):
 	vismap = maps[0][:,visible]
 	negbool = np.any(vismap<0.)
 	minval = np.min(vismap)
+
+	#Check if any of the samples have a super large imaginary component, in which case they should be discarded too
+	checkreal=fcoeffs.T[j,2*i-1]-fcoeffs.T[j,2*(i-1)]
+	if np.any(np.abs(np.imag(checkreal)) > 1e-10):  # e.g. 1e-10
+		egbool = True
+
 	return negbool,minval
 
 def makeplot(degree,fitparams,ecoeff,planetparams,eclipsetimes,eclipsefluxes,eclipseerrors):
@@ -162,7 +190,7 @@ def makeplot(degree,fitparams,ecoeff,planetparams,eclipsetimes,eclipsefluxes,ecl
 
 	return templc
 
-def eigencurves(dict,planetparams,fitfile,plot=False,degree=3,afew=5,burnin=100,nsteps=1000,strict=True,nonegs=True):
+def eigencurves(dict,planetparams,plot=False,degree=3,afew=5,burnin=100,nsteps=1000,strict=True,nonegs=True):
 	#unpack data dictionary
 	# prof = cProfile.Profile()
 	# prof.enable()
@@ -182,12 +210,12 @@ def eigencurves(dict,planetparams,fitfile,plot=False,degree=3,afew=5,burnin=100,
 	ars=planetparams['ars']
 
 	#read in prefit info
-	tmp=np.load(fitfile+'/prefit.npz',encoding='latin1',allow_pickle=True)
-	firstfits=tmp['arr_0'].tolist()
+	#tmp=np.load(fitfile+'/prefit.npz',encoding='latin1',allow_pickle=True)
+	#firstfits=tmp['arr_0'].tolist()
 	# pdb.set_trace()
-	prefit_bestcoeffs=firstfits['bestcoeffs']
-	prefit_degmin=firstfits['degmin']
-	prefit_eigenmin=firstfits['eigenmin']
+	#prefit_bestcoeffs=firstfits['bestcoeffs']
+	#prefit_degmin=firstfits['degmin']
+	#prefit_eigenmin=firstfits['eigenmin']
 	# pdb.set_trace()
 
 	extent=np.zeros(2)
@@ -278,60 +306,61 @@ def eigencurves(dict,planetparams,fitfile,plot=False,degree=3,afew=5,burnin=100,
 			if not isinstance(afew,int):
 				assert isinstance(afew,int), "afew must be an integer >=1!"
 			elif afew>=16:
-				print('Performing fit for best number of eigencurves to use.')
-				delbic=20.
-				nparams=4
-				params0=np.zeros(nparams)
-				params0[0]=0.0005
-				params0[1]=1.
-				# print(check_negative(degree,params0,ecoeff,wavelength,extent))
-				mpfit=leastsq(mpmodel,params0,args=(eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,tempdeg,ecoeff,wavelength,extent,nonegs))
-				resid=mpmodel(mpfit[0],eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,tempdeg,ecoeff,wavelength,extent,nonegs)
-				throwaway=makeplot(tempdeg,mpfit[0],ecoeff,planetparams,eclipsetimes,eclipsefluxes,eclipseerrors)
-				print(check_negative(tempdeg,mpfit[0],ecoeff,wavelength,extent))
-				# pdb.set_trace()
-				chi2i=np.sum((resid//eclipseerrors)**2.)
-				loglike=-0.5*(np.sum((resid//eclipseerrors)**2 + np.log(2.0*np.pi*(eclipseerrors)**2)))
-				bici=-2.*loglike + nparams*np.log(np.shape(eclipseerrors)[0])
-				tempparams=mpfit[0]
+				assert afew<16 ,"afew>16 has been disabled"
+			# 	print('Performing fit for best number of eigencurves to use.')
+			# 	delbic=20.
+			# 	nparams=4
+			# 	params0=np.zeros(nparams)
+			# 	params0[0]=0.0005
+			# 	params0[1]=1.
+			# 	# print(check_negative(degree,params0,ecoeff,wavelength,extent))
+			# 	mpfit=leastsq(mpmodel,params0,args=(eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,tempdeg,ecoeff,wavelength,extent,nonegs))
+			# 	resid=mpmodel(mpfit[0],eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,tempdeg,ecoeff,wavelength,extent,nonegs)
+			# 	throwaway=makeplot(tempdeg,mpfit[0],ecoeff,planetparams,eclipsetimes,eclipsefluxes,eclipseerrors)
+			# 	print(check_negative(tempdeg,mpfit[0],ecoeff,wavelength,extent))
+			# 	# pdb.set_trace()
+			# 	chi2i=np.sum((resid//eclipseerrors)**2.)
+			# 	loglike=-0.5*(np.sum((resid//eclipseerrors)**2 + np.log(2.0*np.pi*(eclipseerrors)**2)))
+			# 	bici=-2.*loglike + nparams*np.log(np.shape(eclipseerrors)[0])
+			# 	tempparams=mpfit[0]
 			
-				while delbic>biccut:#delbic>10.:
-					nparams+=1
-					if nparams==15:
-						params0=np.zeros(nparams)
-						params0[0]=0.0005
-						params0[1]=1.
-						# print(check_negative(degree,params0,ecoeff,wavelength,extent))
-						mpfit=leastsq(mpmodel,params0,args=(eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,tempdeg,ecoeff,wavelength,extent,nonegs))
-						chi2f=np.sum((mpmodel(mpfit[0],eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,tempdeg,ecoeff,wavelength,extent,nonegs)//eclipseerrors)**2.)
-						delbic=5.
-					else:
-						# pdb.set_trace()
-						params0=np.zeros(nparams)
-						params0[0]=0.0005
-						params0[1]=1.
-						# print(check_negative(degree,params0,ecoeff,wavelength,extent))
-						mpfit=leastsq(mpmodel,params0,args=(eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,tempdeg,ecoeff,wavelength,extent,nonegs))
-						resid=mpmodel(mpfit[0],eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,tempdeg,ecoeff,wavelength,extent,nonegs)
-						throwaway=makeplot(tempdeg,mpfit[0],ecoeff,planetparams,eclipsetimes,eclipsefluxes,eclipseerrors)
-						print(check_negative(tempdeg,mpfit[0],ecoeff,wavelength,extent))
-						chi2f=np.sum((resid//eclipseerrors)**2.)
-						loglike=-0.5*(np.sum((resid//eclipseerrors)**2 + np.log(2.0*np.pi*(eclipseerrors)**2)))
-						bicf=-2.*loglike + nparams*np.log(np.shape(eclipseerrors)[0])
-						delbic=bici-bicf
-						#print(np.sum((resid//eclipseerrors)**2),loglike)
-						#print(chi2i,chi2f,bici,bicf)
-						print(nparams-2,bici-bicf)#,chi2f-chi2i,bicf-bici)
-						print(mpfit[0])
-						print(mpfit[0][:-1]-tempparams)
-						# pdb.set_trace()
-						chi2i=chi2f
-						bici=bicf
-						tempparams=mpfit[0]
-				print('BIC criterion says the best number of eigencurves to use is '+str(nparams-3))
+			# 	while delbic>biccut:#delbic>10.:
+			# 		nparams+=1
+			# 		if nparams==15:
+			# 			params0=np.zeros(nparams)
+			# 			params0[0]=0.0005
+			# 			params0[1]=1.
+			# 			# print(check_negative(degree,params0,ecoeff,wavelength,extent))
+			# 			mpfit=leastsq(mpmodel,params0,args=(eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,tempdeg,ecoeff,wavelength,extent,nonegs))
+			# 			chi2f=np.sum((mpmodel(mpfit[0],eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,tempdeg,ecoeff,wavelength,extent,nonegs)//eclipseerrors)**2.)
+			# 			delbic=5.
+			# 		else:
+			# 			# pdb.set_trace()
+			# 			params0=np.zeros(nparams)
+			# 			params0[0]=0.0005
+			# 			params0[1]=1.
+			# 			# print(check_negative(degree,params0,ecoeff,wavelength,extent))
+			# 			mpfit=leastsq(mpmodel,params0,args=(eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,tempdeg,ecoeff,wavelength,extent,nonegs))
+			# 			resid=mpmodel(mpfit[0],eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,tempdeg,ecoeff,wavelength,extent,nonegs)
+			# 			throwaway=makeplot(tempdeg,mpfit[0],ecoeff,planetparams,eclipsetimes,eclipsefluxes,eclipseerrors)
+			# 			print(check_negative(tempdeg,mpfit[0],ecoeff,wavelength,extent))
+			# 			chi2f=np.sum((resid//eclipseerrors)**2.)
+			# 			loglike=-0.5*(np.sum((resid//eclipseerrors)**2 + np.log(2.0*np.pi*(eclipseerrors)**2)))
+			# 			bicf=-2.*loglike + nparams*np.log(np.shape(eclipseerrors)[0])
+			# 			delbic=bici-bicf
+			# 			#print(np.sum((resid//eclipseerrors)**2),loglike)
+			# 			#print(chi2i,chi2f,bici,bicf)
+			# 			print(nparams-2,bici-bicf)#,chi2f-chi2i,bicf-bici)
+			# 			print(mpfit[0])
+			# 			print(mpfit[0][:-1]-tempparams)
+			# 			# pdb.set_trace()
+			# 			chi2i=chi2f
+			# 			bici=bicf
+			# 			tempparams=mpfit[0]
+			# 	print('BIC criterion says the best number of eigencurves to use is '+str(nparams-3))
 
-			#pdb.set_trace()
-				nparams-=1	#need this line back when I change back again
+			# #pdb.set_trace()
+			# 	nparams-=1	#need this line back when I change back again
 			
 			elif ((afew<16)&(afew>=1)):
 				nparams=int(afew+2)
@@ -339,33 +368,61 @@ def eigencurves(dict,planetparams,fitfile,plot=False,degree=3,afew=5,burnin=100,
 			else:	#assert afew is an integer here
 				assert afew>1 ,"afew must be an integer 1<=afew<=15!"
 
-		params0=np.zeros(nparams)
-		# params0[0]=0.0005
-		# params0[1]=1.
-		# pdb.set_trace()
-		# firstfits=np.loadtxt(fitfile+'/prefit.npz')
-		params0=prefit_bestcoeffs[counter,(tempdeg-prefit_degmin),(nparams-2-prefit_eigenmin),:nparams]
-		stepsize=params0*0.001
-		# pdb.set_trace()
-		# print(check_negative(degree,params0,ecoeff,wavelength,extent))
-		# mpfit=leastsq(mpmodel,params0,args=(eclipsetimes,eclipsefluxes[0],eclipseerrors[0],elc,np.array(escore),nparams,tempdeg,ecoeff,wavelength,extent,nonegs))
-		# throwaway=makeplot(tempdeg,params0,ecoeff,planetparams,eclipsetimes,eclipsefluxes,eclipseerrors)
-		# print(check_negative(degree,mpfit[0],ecoeff,wavelength,extent))
-		#format parameters for mcmc fit
-		# pdb.set_trace()
-		theta=params0#mpfit[0]
-		print(theta)
-		ndim=np.shape(theta)[0]	#set number of dimensions
+		# params0=np.zeros(nparams)
+		# # params0[0]=0.0005
+		# # params0[1]=1.
+		# # pdb.set_trace()
+		# # firstfits=np.loadtxt(fitfile+'/prefit.npz')
+		# params0=prefit_bestcoeffs[counter,(tempdeg-prefit_degmin),(nparams-2-prefit_eigenmin),:nparams]
+		# stepsize=params0*0.001
+		# # pdb.set_trace()
+		# # print(check_negative(degree,params0,ecoeff,wavelength,extent))
+		# # mpfit=leastsq(mpmodel,params0,args=(eclipsetimes,eclipsefluxes[0],eclipseerrors[0],elc,np.array(escore),nparams,tempdeg,ecoeff,wavelength,extent,nonegs))
+		# # throwaway=makeplot(tempdeg,params0,ecoeff,planetparams,eclipsetimes,eclipsefluxes,eclipseerrors)
+		# # print(check_negative(degree,mpfit[0],ecoeff,wavelength,extent))
+		# #format parameters for mcmc fit
+		# # pdb.set_trace()
+		# theta=params0#mpfit[0]
+		# print(theta)
+		# ndim=np.shape(theta)[0]	#set number of dimensions
 		
-		sampler = emcee.EnsembleSampler(nwalkers, ndim, lnprob, args=(eclipsetimes,eclipsefluxes,eclipseerrors,elc,escore,nparams,tempdeg,ecoeff,wavelength,extent,params0,nonegs))#,pool=mp.Pool(5)
-		pos = [theta + stepsize*np.random.randn(ndim) for i in range(nwalkers)]
-		print("Running MCMC at {} um".format(waves[counter]))
+		# sampler = emcee.EnsembleSampler(nwalkers, ndim, lnprob, args=(eclipsetimes,eclipsefluxes,eclipseerrors,elc,escore,nparams,tempdeg,ecoeff,wavelength,extent,params0,nonegs))#,pool=mp.Pool(5)
+		# pos = [theta + stepsize*np.random.randn(ndim) for i in range(nwalkers)]
+		# print("Running MCMC at {} um".format(waves[counter]))
 
-		bestfit=np.zeros(ndim+1)
-		resid=mpmodel(params0,eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,tempdeg,ecoeff,wavelength,extent,nonegs)
-		chi2f=np.sum((resid//eclipseerrors)**2.)
-		bestfit[1:]=params0
-		bestfit[0]=chi2f
+
+		print("Running Dynesty at {} um".format(waves[counter]))
+		sampler=dynesty.NestedSampler(lnlike,ptform,nparams,\
+			logl_args=(eclipsetimes,eclipsefluxes,eclipseerrors,elc,escore,nparams,\
+			tempdeg,ecoeff,wavelength,extent,nonegs),sample='rwalk') #FINDME HERE
+		sampler.run_nested()
+		results=sampler.results
+		from dynesty import plotting as dyplot
+		# rfig, raxes = dyplot.runplot(results)
+		# plt.show()
+
+		# Plot traces and 1-D marginalized posteriors.
+		tfig, taxes = dyplot.traceplot(results)
+		plt.show()
+
+		# Plot the 2-D marginalized posteriors.
+		cfig, caxes = dyplot.cornerplot(results)
+		plt.show()
+
+		from dynesty import utils as dyfunc
+		samples = results.samples  # samples
+		weights = results.importance_weights()
+		quantiles = [dyfunc.quantile(samps, [0.5], weights=weights)
+			for samps in samples.T]
+		mean, cov = dyfunc.mean_and_cov(samples, weights)
+		samples_equal = results.samples_equal()
+		# pdb.set_trace()
+
+		bestfit=np.zeros(nparams+1)
+		# resid=mpmodel(params0,eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,tempdeg,ecoeff,wavelength,extent,nonegs)
+		# chi2f=np.sum((resid//eclipseerrors)**2.)
+		# bestfit[1:]=params0
+		# bestfit[0]=chi2f
 
 		# for i, result in enumerate(sampler.sample(pos, iterations=nsteps,progress=True)):
 		# 	if i>burnin:
@@ -376,21 +433,22 @@ def eigencurves(dict,planetparams,fitfile,plot=False,degree=3,afew=5,burnin=100,
 		# 				print('better')
 		# 				bestfit[0]=chi2val
 		# 				bestfit[1:]=result.coords[guy]
-		sampler.run_mcmc(pos,nsteps,progress=True)
+		#sampler.run_mcmc(pos,nsteps,progress=True)
 		# pdb.set_trace()
 		def quantile(x, q):
 			return np.percentile(x, [100. * qi for qi in q])
 		# pdb.set_trace()
-		try:
-			print(sampler.get_autocorr_time())
-		except:
-			print('Could not estimate autocorrelation time.')
+		# try:
+		# 	print(sampler.get_autocorr_time())
+		# except:
+		# 	print('Could not estimate autocorrelation time.')
 		# pdb.set_trace()
 		#samples = sampler.chain[:, burnin:, :].reshape((-1, ndim))
 		#discard burn-in, thin by about half the autocorrelation time (following emcee instructions)
-		samples = sampler.get_chain(discard=burnin,thin=int(np.floor(np.mean(sampler.get_autocorr_time()))),flat=True)
-		for i in np.arange(ndim):
-			bestfit[i+1]=quantile(samples[:,i],[0.5])[0]
+		# samples = sampler.get_chain(discard=burnin,thin=int(np.floor(np.mean(sampler.get_autocorr_time()))),flat=True)
+		# for i in np.arange(ndim):
+		# 	bestfit[i+1]=quantile(samples[:,i],[0.5])[0]
+		bestfit[1:]=quantiles
 		# pdb.set_trace()
 		resid=mpmodel(bestfit[1:],eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,tempdeg,ecoeff,wavelength,extent,nonegs)
 		chi2f=np.sum((resid//eclipseerrors)**2.)
@@ -400,8 +458,8 @@ def eigencurves(dict,planetparams,fitfile,plot=False,degree=3,afew=5,burnin=100,
 		loglike=-0.5*(np.sum((resid//eclipseerrors)**2 + np.log(2.0*np.pi*(eclipseerrors)**2)))
 		bicf=-2.*loglike + nparams*np.log(np.shape(eclipseerrors)[0])
 
-		
-		fullchain=sampler.chain
+		fullchain=samples
+		# fullchain=sampler.chain
 		fullchainarray.append(fullchain)
 
 		bestcoeffs=bestfit[1:]

@@ -14,7 +14,7 @@ import os
 from importlib import import_module
 
 
-def run_lc_fit(datadict,planetparams,norder=3,lcName='lcname',saveDir='saveDir',firstfits='firstfits',afew=10,burnin=100,nsteps=1000,plot=False,strict=True,nonegs=True):
+def run_lc_fit(datadict,planetparams,norder=3,lcName='lcname',saveDir='saveDir',afew=10,burnin=100,nsteps=1000,plot=False,strict=True,nonegs=True):
     """
     Run eigencurves fitting to retrieve a planet map
     
@@ -32,8 +32,8 @@ def run_lc_fit(datadict,planetparams,norder=3,lcName='lcname',saveDir='saveDir',
     None: all data are saved to data/sph_harmonic_coefficients_full_samples
     """
     
-    if os.path.exists(firstfits) == False:
-        assert os.path.exists(firstfits),"Error: could not locate directory {}".format(firstfits)
+    # if os.path.exists(firstfits) == False:
+    #     assert os.path.exists(firstfits),"Error: could not locate directory {}".format(firstfits)
 
     if os.path.exists(saveDir) == False:
         os.makedirs(saveDir)
@@ -63,7 +63,7 @@ def run_lc_fit(datadict,planetparams,norder=3,lcName='lcname',saveDir='saveDir',
 
         # ### Fit eigencurves to lightcurve
         print("Fitting eigencurves now for order {}".format(norder))
-        spherearray = eigencurves_priors.eigencurves(datadict,planetparams,firstfits,plot=plot,degree=norder,afew=afew,burnin=burnin,nsteps=nsteps,strict=strict,nonegs=nonegs)#_starry
+        spherearray = eigencurves_priors.eigencurves(datadict,planetparams,plot=plot,degree=norder,afew=afew,burnin=burnin,nsteps=nsteps,strict=strict,nonegs=nonegs)#_starry
         # spherearray is an array of wavelength x SH coefficents
     
         np.savez(outputNPZ,spherearray)
