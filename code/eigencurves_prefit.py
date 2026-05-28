@@ -21,6 +21,7 @@ from scipy.optimize import leastsq, minimize
 import pdb
 import eigenmaps
 import os
+import dynesty
 
 def mpmodel(p,x,y,z,elc,escore,nparams,degree,ecoeff,wavelength,extent,nonegs):
 	#Create model lightcurve and calculate residuals
@@ -51,13 +52,34 @@ def lnlike(theta,x,y,yerr,elc,escore,nparams,degree,ecoeff,wavelength,extent,non
 	if nonegs:
 		isnegative,minval = check_negative(degree,theta,ecoeff,wavelength,extent)
 		if isnegative:
-			model = -np.ones(np.shape(y))#*minval
-	resid=y-model
-	chi2=np.sum((resid/yerr)**2)
-	dof=np.shape(y)[0]-1.
-	chi2red=chi2/dof
-	ln_likelihood=-0.5*(np.sum((resid/yerr)**2 + np.log(2.0*np.pi*(yerr)**2)))
+			model = np.ones(np.shape(y))#*minval
+			ln_likelihood = -np.inf
+		else:
+			resid=y-model
+			chi2=np.sum((resid/yerr)**2)
+			dof=np.shape(y)[0]-1.
+			chi2red=chi2/dof
+			ln_likelihood=-0.5*(np.sum((resid/yerr)**2 + np.log(2.0*np.pi*(yerr)**2)))
+	else:
+		resid=y-model
+		chi2=np.sum((resid/yerr)**2)
+		dof=np.shape(y)[0]-1.
+		chi2red=chi2/dof
+		ln_likelihood=-0.5*(np.sum((resid/yerr)**2 + np.log(2.0*np.pi*(yerr)**2)))
 	return ln_likelihood
+
+def ptform(u):
+	x=np.array(u)
+
+	#uniform prior c0 from 0-1 --> no change needed on term 0
+
+	#uniform prior on fstar from 0.5-1.5
+	x[1]+=0.5
+
+	#uniform prior on all other terms from -1 to +1
+	x[2:]=2.*x[2:]-1.
+
+	return x
 
 def lnprior(theta):
 	lnpriorprob=0.
@@ -97,7 +119,7 @@ def check_negative(degree,fitparams,ecoeff,wavelength,extent):
 	sphericalcoeffs=np.zeros(int((degree)**2.))
 	for j in range(0,len(fcoeffs)):
 		for i in range(1,int((degree)**2.)):
-			sphericalcoeffs[i] += fcoeffs.T[j,2*i-1]-fcoeffs.T[j,2*(i-1)]
+			sphericalcoeffs[i] += np.real(fcoeffs.T[j,2*i-1]-fcoeffs.T[j,2*(i-1)])
 	sphericalcoeffs[0] = fitparams[0]
 	
 	#Create 2D map
@@ -113,6 +135,12 @@ def check_negative(degree,fitparams,ecoeff,wavelength,extent):
 	vismap = maps[0][:,visible]
 	negbool = np.any(vismap<0.)
 	minval = np.min(vismap)
+
+	#Check if any of the samples have a super large imaginary component, in which case they should be discarded too
+	checkreal=fcoeffs.T[j,2*i-1]-fcoeffs.T[j,2*(i-1)]
+	if np.any(np.abs(np.imag(checkreal)) > 1e-10):  # e.g. 1e-10
+		negbool = True
+
 	return negbool,minval
 
 def makeplot(degree,fitparams,ecoeff,planetparams,eclipsetimes,eclipsefluxes,eclipseerrors):
@@ -264,53 +292,104 @@ def eigencurves(dict,planetparams,homedir,ordmin=3,ordmax=6,eigenmin=2,eigenmax=
 				escore=np.real(escore)
 
 				nparams=int(eigennum+2)
-				params0=np.zeros(nparams)
-				params0[0]=0.0005
-				params0[1]=1.
-				params0[3]=0.0001
+				# params0=np.zeros(nparams)
+				# params0[0]=0.0005
+				# params0[1]=1.
+				# params0[3]=0.0001
 
-				results = minimize(neg_lnprob, params0, args=(eclipsetimes,eclipsefluxes,\
-					eclipseerrors,elc,np.array(escore),nparams,degnum,ecoeff,wavelength,\
-					extent,nonegs),method='Nelder-Mead',tol=1e-6,\
-				options={'maxiter':None})
-				fit_params = results.x
-				resid=mpmodel(fit_params,eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,degnum,ecoeff,wavelength,extent,nonegs)
-				if verbose:
-					print('Negative flux check: '+str(check_negative(degnum,fit_params,ecoeff,wavelength,extent)))
-				fit_params_old = params0
-				del_params = abs((fit_params_old-fit_params)/(fit_params))
-				if verbose:
-					print('Delta best fit params from last fit: '+str(np.max(del_params)))
-				chi2i=np.sum((resid//eclipseerrors)**2.)
-				loglike=-0.5*(np.sum((resid//eclipseerrors)**2 + np.log(2.0*np.pi*(eclipseerrors)**2)))
-				bici=-2.*loglike + nparams*np.log(np.shape(eclipseerrors)[0])
-				if verbose:
-					print('BIC: '+str(bici))
-				bicf=bici
+				print("Running Dynesty at {} um".format(waves[counter]))
+				sampler=dynesty.NestedSampler(lnlike,ptform,nparams,\
+					logl_args=(eclipsetimes,eclipsefluxes,eclipseerrors,elc,escore,nparams,\
+					degnum,ecoeff,wavelength,extent,nonegs),sample='rwalk') #FINDME HERE
+				sampler.run_nested()
+				results=sampler.results
+				from dynesty import plotting as dyplot
 
-				while any(del_params>0.01):
-					bici=bicf
-					fit_params_old = fit_params
-					params0 = fit_params
-					results = minimize(neg_lnprob, params0, args=(eclipsetimes,eclipsefluxes,\
-						eclipseerrors,elc,np.array(escore),nparams,degnum,ecoeff,wavelength,\
-						extent,nonegs),method='Nelder-Mead',tol=1e-6,\
-					options={'maxiter':None})
-					fit_params = results.x
-					resid=mpmodel(fit_params,eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,degnum,ecoeff,wavelength,extent,nonegs)
-					if verbose:
-						print('Negative flux check: '+str(check_negative(degnum,fit_params,ecoeff,wavelength,extent)))
-					del_params = abs((fit_params_old-fit_params)/(fit_params))
-					if verbose:
-						print('Delta best fit params from last fit: '+str(np.max(del_params)))
-					chi2i=np.sum((resid//eclipseerrors)**2.)
-					loglike=-0.5*(np.sum((resid//eclipseerrors)**2 + np.log(2.0*np.pi*(eclipseerrors)**2)))
-					bicf=-2.*loglike + nparams*np.log(np.shape(eclipseerrors)[0])
-					if verbose:
-						print('BIC: '+str(bicf))
+				# results = minimize(neg_lnprob, params0, args=(eclipsetimes,eclipsefluxes,\
+				# 	eclipseerrors,elc,np.array(escore),nparams,degnum,ecoeff,wavelength,\
+				# 	extent,nonegs),method='Nelder-Mead',tol=1e-6,\
+				# options={'maxiter':None})
+				# fit_params = results.x
+				# resid=mpmodel(fit_params,eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,degnum,ecoeff,wavelength,extent,nonegs)
+				# if verbose:
+				# 	print('Negative flux check: '+str(check_negative(degnum,fit_params,ecoeff,wavelength,extent)))
+				# fit_params_old = params0
+				# del_params = abs((fit_params_old-fit_params)/(fit_params))
+				# if verbose:
+				# 	print('Delta best fit params from last fit: '+str(np.max(del_params)))
+				# chi2i=np.sum((resid//eclipseerrors)**2.)
+				# loglike=-0.5*(np.sum((resid//eclipseerrors)**2 + np.log(2.0*np.pi*(eclipseerrors)**2)))
+				# bici=-2.*loglike + nparams*np.log(np.shape(eclipseerrors)[0])
+				# if verbose:
+				# 	print('BIC: '+str(bici))
+				# bicf=bici
+
+				# while any(del_params>0.01):
+				# 	bici=bicf
+				# 	fit_params_old = fit_params
+				# 	params0 = fit_params
+				# 	results = minimize(neg_lnprob, params0, args=(eclipsetimes,eclipsefluxes,\
+				# 		eclipseerrors,elc,np.array(escore),nparams,degnum,ecoeff,wavelength,\
+				# 		extent,nonegs),method='Nelder-Mead',tol=1e-6,\
+				# 	options={'maxiter':None})
+				# 	fit_params = results.x
+				# 	resid=mpmodel(fit_params,eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,degnum,ecoeff,wavelength,extent,nonegs)
+				# 	if verbose:
+				# 		print('Negative flux check: '+str(check_negative(degnum,fit_params,ecoeff,wavelength,extent)))
+				# 	del_params = abs((fit_params_old-fit_params)/(fit_params))
+				# 	if verbose:
+				# 		print('Delta best fit params from last fit: '+str(np.max(del_params)))
+				# 	chi2i=np.sum((resid//eclipseerrors)**2.)
+				# 	loglike=-0.5*(np.sum((resid//eclipseerrors)**2 + np.log(2.0*np.pi*(eclipseerrors)**2)))
+				# 	bicf=-2.*loglike + nparams*np.log(np.shape(eclipseerrors)[0])
+				# 	if verbose:
+				# 		print('BIC: '+str(bicf))
 				
+				tfig, taxes = dyplot.traceplot(results)
+				plt.show()
+
+				# Plot the 2-D marginalized posteriors.
+				cfig, caxes = dyplot.cornerplot(results)
+				plt.show()
+
+				from dynesty import utils as dyfunc
+				samples = results.samples  # samples
+				weights = results.importance_weights()
+				quantiles = [dyfunc.quantile(samps, [0.5], weights=weights)
+					for samps in samples.T]
+				mean, cov = dyfunc.mean_and_cov(samples, weights)
+				samples_equal = results.samples_equal()
+				# pdb.set_trace()
+				print(results.summary())
+				bestfit=np.zeros(nparams+1)
+				
+
+				#### FINDME: THIS TAKEN FROM EUREKA
+				# weights = np.exp(res['logwt'] - res['logz'][-1])
+				# samples = resample_equal(res.samples, weights)
+				# q = np.percentile(samples, [16, 50, 84], axis=0)
+				#If I wanted to take mean of samples, I would say bestfit[1:]=q[1] here
+
+				# bestfit[1:]=quantiles
+
+				#### This takes the single best fit as the one it reports (like single best log likelihood)
+				bestfit[1:]=results.samples[np.argmax(results.logl)]
+
+				if verbose:
+					print('Negative flux check: '+str(check_negative(degnum,bestfit[1:],ecoeff,wavelength,extent)))
+				
+				# pdb.set_trace()
+				resid=mpmodel(bestfit[1:],eclipsetimes,eclipsefluxes,eclipseerrors,elc,\
+					np.array(escore),nparams,degnum,ecoeff,wavelength,extent,nonegs)
+				chi2f=np.sum((resid//eclipseerrors)**2.)
+				# pdb.set_trace()
+				# templc=makeplot(tempdeg,bestfit[1:],ecoeff,planetparams,eclipsetimes,eclipsefluxes[0],eclipseerrors[0])
+				bestfit[0]=chi2f
+				loglike=-0.5*(np.sum((resid//eclipseerrors)**2 + np.log(2.0*np.pi*(eclipseerrors)**2)))
 				bicf=-2.*loglike + nparams*np.log(np.shape(eclipseerrors)[0])
-				bestcoeffs=fit_params
+
+				# bicf=-2.*loglike + nparams*np.log(np.shape(eclipseerrors)[0])
+				bestcoeffs=bestfit[1:]#fit_params
 				print(bestcoeffs)
 				#print(bici,bicf,bici-bicf)
 				biclist[counter,degnum-ordmin,eigennum-eigenmin]=bicf
