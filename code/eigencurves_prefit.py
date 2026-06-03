@@ -22,6 +22,7 @@ import pdb
 import eigenmaps
 import os
 import dynesty
+from dynesty import plotting as dyplot
 
 def mpmodel(p,x,y,z,elc,escore,nparams,degree,ecoeff,wavelength,extent,nonegs):
 	#Create model lightcurve and calculate residuals
@@ -303,47 +304,9 @@ def eigencurves(dict,planetparams,homedir,ordmin=3,ordmax=6,eigenmin=2,eigenmax=
 					degnum,ecoeff,wavelength,extent,nonegs),sample='rwalk') #FINDME HERE
 				sampler.run_nested()
 				results=sampler.results
-				from dynesty import plotting as dyplot
+				
 
-				# results = minimize(neg_lnprob, params0, args=(eclipsetimes,eclipsefluxes,\
-				# 	eclipseerrors,elc,np.array(escore),nparams,degnum,ecoeff,wavelength,\
-				# 	extent,nonegs),method='Nelder-Mead',tol=1e-6,\
-				# options={'maxiter':None})
-				# fit_params = results.x
-				# resid=mpmodel(fit_params,eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,degnum,ecoeff,wavelength,extent,nonegs)
-				# if verbose:
-				# 	print('Negative flux check: '+str(check_negative(degnum,fit_params,ecoeff,wavelength,extent)))
-				# fit_params_old = params0
-				# del_params = abs((fit_params_old-fit_params)/(fit_params))
-				# if verbose:
-				# 	print('Delta best fit params from last fit: '+str(np.max(del_params)))
-				# chi2i=np.sum((resid//eclipseerrors)**2.)
-				# loglike=-0.5*(np.sum((resid//eclipseerrors)**2 + np.log(2.0*np.pi*(eclipseerrors)**2)))
-				# bici=-2.*loglike + nparams*np.log(np.shape(eclipseerrors)[0])
-				# if verbose:
-				# 	print('BIC: '+str(bici))
-				# bicf=bici
 
-				# while any(del_params>0.01):
-				# 	bici=bicf
-				# 	fit_params_old = fit_params
-				# 	params0 = fit_params
-				# 	results = minimize(neg_lnprob, params0, args=(eclipsetimes,eclipsefluxes,\
-				# 		eclipseerrors,elc,np.array(escore),nparams,degnum,ecoeff,wavelength,\
-				# 		extent,nonegs),method='Nelder-Mead',tol=1e-6,\
-				# 	options={'maxiter':None})
-				# 	fit_params = results.x
-				# 	resid=mpmodel(fit_params,eclipsetimes,eclipsefluxes,eclipseerrors,elc,np.array(escore),nparams,degnum,ecoeff,wavelength,extent,nonegs)
-				# 	if verbose:
-				# 		print('Negative flux check: '+str(check_negative(degnum,fit_params,ecoeff,wavelength,extent)))
-				# 	del_params = abs((fit_params_old-fit_params)/(fit_params))
-				# 	if verbose:
-				# 		print('Delta best fit params from last fit: '+str(np.max(del_params)))
-				# 	chi2i=np.sum((resid//eclipseerrors)**2.)
-				# 	loglike=-0.5*(np.sum((resid//eclipseerrors)**2 + np.log(2.0*np.pi*(eclipseerrors)**2)))
-				# 	bicf=-2.*loglike + nparams*np.log(np.shape(eclipseerrors)[0])
-				# 	if verbose:
-				# 		print('BIC: '+str(bicf))
 				
 				tfig, taxes = dyplot.traceplot(results)
 				plt.show()
@@ -352,14 +315,15 @@ def eigencurves(dict,planetparams,homedir,ordmin=3,ordmax=6,eigenmin=2,eigenmax=
 				cfig, caxes = dyplot.cornerplot(results)
 				plt.show()
 
-				from dynesty import utils as dyfunc
-				samples = results.samples  # samples
-				weights = results.importance_weights()
-				quantiles = [dyfunc.quantile(samps, [0.5], weights=weights)
-					for samps in samples.T]
-				mean, cov = dyfunc.mean_and_cov(samples, weights)
-				samples_equal = results.samples_equal()
-				# pdb.set_trace()
+				### Other things I didn't use
+				# from dynesty import utils as dyfunc
+				# samples = results.samples  # samples
+				# weights = results.importance_weights()
+				# quantiles = [dyfunc.quantile(samps, [0.5], weights=weights)
+				# 	for samps in samples.T]
+				# mean, cov = dyfunc.mean_and_cov(samples, weights)
+				# samples_equal = results.samples_equal()
+
 				print(results.summary())
 				bestfit=np.zeros(nparams+1)
 				
