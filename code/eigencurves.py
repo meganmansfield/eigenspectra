@@ -14,6 +14,8 @@
 from lightcurves_sh import sh_lcs
 from pca_eig import princomp
 import numpy as np 
+import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt 
 import emcee
 import spiderman as sp
@@ -23,6 +25,9 @@ import pdb
 import eigenmaps
 import dynesty
 from dynesty import plotting as dyplot
+import tracemalloc
+
+tracemalloc.start()
 
 def mpmodel(p,x,y,z,elc,escore,nparams,degree,ecoeff,wavelength,extent,nonegs):
 	#Create model lightcurve and calculate residuals
@@ -156,7 +161,8 @@ def makeplot(degree,fitparams,ecoeff,planetparams,eclipsetimes,eclipsefluxes,ecl
 	plt.figure()
 	plt.plot(times,templc,color='r',zorder=1)
 	plt.errorbar(eclipsetimes,eclipsefluxes,yerr=eclipseerrors,linestyle='none',color='k',zorder=0)
-	plt.show()
+	# plt.show()
+	plt.close('all')
 
 	return templc
 
@@ -271,12 +277,12 @@ def eigencurves(dict,planetparams,ordmin=3,ordmax=6,eigenmin=2,eigenmax=6,\
 				if plot:
 					tfig, taxes = dyplot.traceplot(results)
 					tfig.savefig('{}/dynesty_trace_plot_wave_{}_deg_{}_eigen_{}.png'.format(saveDir,waveround,degnum,eigennum))
-					plt.close(tfig)
+					plt.close('all')
 
 					# Plot the 2-D marginalized posteriors.
 					cfig, caxes = dyplot.cornerplot(results)
 					cfig.savefig('{}/dynesty_corner_plot_wave_{}_deg_{}_eigen_{}.png'.format(saveDir,waveround,degnum,eigennum))
-					plt.close(cfig)
+					plt.close('all')
 
 				if verbose:
 					print(results.summary())
@@ -287,7 +293,7 @@ def eigencurves(dict,planetparams,ordmin=3,ordmax=6,eigenmin=2,eigenmax=6,\
 
 				if verbose:
 					print('Negative flux check: '+str(check_negative(degnum,bestfit[1:],ecoeff,wavelength,extent)))
-				
+				print('Fignum:'+str(plt.get_fignums()))
 				resid=mpmodel(bestfit[1:],eclipsetimes,eclipsefluxes,eclipseerrors,elc,\
 					np.array(escore),nparams,degnum,ecoeff,wavelength,extent,nonegs)
 				chi2f=np.sum((resid//eclipseerrors)**2.)
@@ -338,7 +344,9 @@ def eigencurves(dict,planetparams,ordmin=3,ordmax=6,eigenmin=2,eigenmax=6,\
 					plt.figure()
 					plt.plot(times,templc,color='r',zorder=1)
 					plt.errorbar(eclipsetimes,eclipsefluxes,yerr=eclipseerrors,linestyle='none',color='k',zorder=0)
-					plt.show()
+					plt.savefig('test.png') #FINDME
+					# plt.show()
+					plt.close('all')
 
 				if bicf<tbic:
 					print("Testing: new best fit found for:"+str(degnum)+str(eigennum))
@@ -368,7 +376,20 @@ def eigencurves(dict,planetparams,ordmin=3,ordmax=6,eigenmin=2,eigenmax=6,\
 					eigencurvecoeffList.append(results.samples)
 					elatentList.append(elatent)
 					# pdb.set_trace()
+				print('Fignum:'+str(plt.get_fignums()))
+				snapshot = tracemalloc.take_snapshot()
+				top_stats = snapshot.statistics("lineno")
+				print("memory usage control:")
 
+				for stat in top_stats[:10]:
+					print(stat)
+
+				top_stats = snapshot.statistics("traceback")
+				print('traceback:')
+				for stat in top_stats[:3]:
+				    print(stat)
+				    for line in stat.traceback.format():
+				        print("   ", line)
 		bestindex=np.unravel_index(biclist[counter].argmin(),biclist[counter].shape)
 		bicbest=biclist[counter,bestindex[0],bestindex[1]]
 
@@ -377,15 +398,19 @@ def eigencurves(dict,planetparams,ordmin=3,ordmax=6,eigenmin=2,eigenmax=6,\
 		degbest[counter]=ordmin+bestindex[0]
 		eigenbest[counter]=eigenmin+bestindex[1]
 
+		if np.max(biclist)>100:
+			vmax=100
+		else:
+			vmax=np.max(biclist)
 		plt.figure()
-		plt.imshow(biclist[counter]-np.min(biclist[counter]),extent=[eigenmin-0.5,eigenmax+0.5,ordmax+0.5,ordmin-0.5],vmax=100)
+		plt.imshow(biclist[counter]-np.min(biclist[counter]),extent=[eigenmin-0.5,eigenmax+0.5,ordmax+0.5,ordmin-0.5],vmax=vmax)
 		plt.colorbar()
-		plt.title('$\Delta$BIC, wave='+str(wavelength))
+		plt.title('$\Delta$BIC, wave={}'.format(waveround))
 		plt.xlabel('Number of Eigencurves')
 		plt.ylabel('Degree')
-		plt.savefig(saveDir+'/delta_waveind_'+str(counter))
+		# plt.savefig(saveDir+'/delta_waveind_'+str(counter))
 		plt.savefig('{}/BIC_wave_{}.png'.format(saveDir,waveround))
-		plt.show()
+		# plt.show()
 		plt.close('all')
 	# prof.disable()
 	# prof.print_stats()	
